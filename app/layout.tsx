@@ -34,6 +34,26 @@ export const metadata: Metadata = {
     title: "PDFOrbit | Privacy-First PDF Workspace",
     description: "Browser-side PDF tools for organizing, converting, editing and securing PDF documents.",
     siteName: "PDFOrbit",
+    images: [
+      {
+        url: "https://pdf-orbit.vercel.app/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "PDFOrbit - Privacy-First PDF Workspace",
+        type: "image/png",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "PDFOrbit | Privacy-First PDF Workspace",
+    description: "Browser-side PDF tools for organizing, converting, editing and securing PDF documents.",
+    images: [
+      {
+        url: "https://pdf-orbit.vercel.app/og-image.png",
+        alt: "PDFOrbit - Privacy-First PDF Workspace",
+      },
+    ],
   },
 };
 
