@@ -22,6 +22,10 @@ export const metadata: Metadata = {
   },
   description:
     "A privacy-first PDF workspace. Merge, split, convert, edit, and manage PDF files with browser-side processing.",
+  metadataBase: new URL("https://pdf-orbit.vercel.app"),
+  alternates: {
+    canonical: "/",
+  },
   robots: {
     index: true,
     follow: true,
@@ -31,6 +35,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
+    url: "https://pdf-orbit.vercel.app/",
     title: "PDFOrbit | Privacy-First PDF Workspace",
     description: "Browser-side PDF tools for organizing, converting, editing and securing PDF documents.",
     siteName: "PDFOrbit",
