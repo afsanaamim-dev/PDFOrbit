@@ -36,8 +36,6 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: "https://pdf-orbit.vercel.app/",
-    title: "PDFOrbit | Privacy-First PDF Workspace",
-    description: "Browser-side PDF tools for organizing, converting, editing and securing PDF documents.",
     siteName: "PDFOrbit",
     images: [
       {
