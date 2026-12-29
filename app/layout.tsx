@@ -26,6 +26,9 @@ export const metadata: Metadata = {
     index: true,
     follow: true,
   },
+  verification: {
+    google: "_4FgZxQ3JbJiVV1UjxXxZGYCtef0KXZvPzuxKUJp_Po",
+  },
   openGraph: {
     type: "website",
     title: "PDFOrbit | Privacy-First PDF Workspace",
