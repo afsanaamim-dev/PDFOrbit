@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
@@ -15,6 +15,29 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errorCode = params.get("error_code");
+    const callbackError = params.get("error");
+    let message = "";
+    if (errorCode === "otp_expired") {
+      message = "This password reset link has expired. Request a new reset link.";
+    } else if (callbackError === "missing-code") {
+      message = "The authentication link is missing its confirmation code. Request a new link.";
+    } else if (callbackError === "callback") {
+      message = "The authentication callback failed. Request a new link and try again.";
+    } else if (callbackError === "configuration") {
+      message = "Authentication is not configured. Please try again later.";
+    } else if (callbackError === "account-status") {
+      message = "Account status could not be verified. Please try again.";
+    } else if (callbackError === "account-inactive") {
+      message = "This account is not active.";
+    }
+    if (!message) return;
+    const timer = window.setTimeout(() => setError(message), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,7 +60,17 @@ export default function LoginPage() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? "Login failed.");
-      router.push("/dashboard");
+      const requestedNext = new URLSearchParams(window.location.search).get("next");
+      const destination =
+        requestedNext
+        && !requestedNext.startsWith("//")
+        && (requestedNext === "/dashboard"
+          || requestedNext.startsWith("/dashboard/")
+          || requestedNext === "/admin"
+          || requestedNext.startsWith("/admin/"))
+          ? requestedNext
+          : "/dashboard";
+      router.push(destination);
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Login failed.");

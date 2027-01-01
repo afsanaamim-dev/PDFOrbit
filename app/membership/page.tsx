@@ -35,7 +35,7 @@ export default function MembershipPage() {
 
       <section className="mx-auto max-w-5xl px-5 py-12 lg:px-8">
         <div className="grid gap-6 md:grid-cols-2">
-          {plans.map(([slug, plan]) => (
+          {plans.map(([, plan]) => (
             <article key={plan.name} className="rounded-2xl border border-[#E1E8E4] bg-white p-7">
               <h2 className="text-xl font-bold text-[#0B1F18]">{plan.name}</h2>
               <p className="mt-3 text-2xl font-bold text-[#0F4C3A]">{plan.price}</p>
@@ -49,12 +49,12 @@ export default function MembershipPage() {
                 {plan.unavailable.map((feature) => <li key={feature}>• {feature}</li>)}
               </ul>
               <p className="mt-4 text-sm leading-6 text-[#64746B]">{plan.setupNotice}</p>
-              <Link
-                href={`/membership/checkout/${slug}`}
+              <span
+                aria-disabled="true"
                 className="mt-6 block rounded-lg bg-[#0F4C3A] px-5 py-3 text-center text-sm font-bold text-white"
               >
-                Continue
-              </Link>
+                Coming Soon
+              </span>
             </article>
           ))}
         </div>

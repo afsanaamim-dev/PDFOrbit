@@ -21,7 +21,7 @@ import { parseExcelWorkbook } from "@/lib/excel-to-pdf";
 import type { ExcelPdfSheet } from "@/lib/excel-to-pdf-types";
 import { renderPowerPointPdf } from "@/lib/powerpoint-to-pdf";
 import { extractHybridPages } from "@/lib/smart-pdf";
-import { extractSummary } from "@/lib/smart-pdf";
+import { createSmartSummary, extractSummary } from "@/lib/smart-pdf";
 
 export type DownloadableOutput = {
   name: string;
@@ -83,6 +83,7 @@ export type SplitPdfOutput = {
 };
 export type SplitPdfResult = {
   outputs: SplitPdfOutput[];
+  combined: SplitPdfOutput;
   zipName: string;
 };
 
@@ -90,6 +91,13 @@ type ProcessOptions = {
   text: string;
   pages: string;
   rotation: string;
+  rotatePages?: string;
+  pdfToJpgPages?: string;
+  pdfToJpgQuality?: "low" | "medium" | "high";
+  pdfToJpgDpi?: string;
+  jpgToPdfPageSize?: "a4" | "letter" | "legal" | "fit";
+  jpgToPdfOrientation?: "portrait" | "landscape" | "auto";
+  jpgToPdfMargin?: "none" | "small" | "medium" | "large";
   cropMargin?: string;
   pageNumberFormat?: "plain" | "page" | "total";
   startingPageNumber?: number;
@@ -98,6 +106,17 @@ type ProcessOptions = {
   editY?: string;
   editSize?: string;
   editColor?: string;
+  editOverlays?: Array<{
+    id: string;
+    page: number;
+    x: number;
+    y: number;
+    text: string;
+    size: number;
+    color: string;
+    font: "helvetica" | "times" | "courier";
+    align: "left" | "center" | "right";
+  }>;
   compressionLevel?: "high" | "balanced" | "low";
   sourceLanguage?: string;
   targetLanguage?: string;
@@ -105,6 +124,7 @@ type ProcessOptions = {
   signX?: string;
   signY?: string;
   signScale?: string;
+  signColor?: string;
   password?: string;
   confirmPassword?: string;
   onProgress: (progress: number) => void;
@@ -225,6 +245,7 @@ function parsePages(input: string, pageCount: number) {
       if (start < 1 || end > pageCount || start > end) {
         throw new Error(`Page ranges must be between 1 and ${pageCount}, with the first page no greater than the last.`);
       }
+
       for (let page = start; page <= end; page++) selected.add(page - 1);
     } else {
       const page = Number(part);
@@ -235,6 +256,122 @@ function parsePages(input: string, pageCount: number) {
     }
   }
   return Array.from(selected).sort((a, b) => a - b);
+}
+
+function parsePdfToJpgPages(input: string, pageCount: number) {
+  if (!input.trim()) return Array.from({ length: pageCount }, (_, index) => index);
+  const selected = new Set<number>();
+  for (const part of input.split(",").map((value) => value.trim())) {
+    const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      if (start < 1 || end > pageCount || start > end) {
+        throw new Error(`Page ranges must be between 1 and ${pageCount}, with the first page no greater than the last.`);
+      }
+      for (let page = start; page <= end; page++) {
+        const index = page - 1;
+        if (selected.has(index)) {
+          throw new Error("Duplicate page numbers or ranges are not supported.");
+        }
+        selected.add(index);
+      }
+    } else {
+      const page = Number(part);
+      if (!/^\d+$/.test(part) || !Number.isInteger(page) || page < 1 || page > pageCount) {
+        throw new Error(`Enter page numbers from 1 to ${pageCount}, such as 1,3-5.`);
+      }
+      const index = page - 1;
+      if (selected.has(index)) {
+        throw new Error("Duplicate page numbers or ranges are not supported.");
+      }
+      selected.add(index);
+    }
+  }
+  return Array.from(selected).sort((a, b) => a - b);
+}
+
+function parseRotatePages(input: string, pageCount: number) {
+  if (!input.trim()) return Array.from({ length: pageCount }, (_, index) => index);
+  const selected = new Set<number>();
+  for (const part of input.split(",").map((value) => value.trim())) {
+    const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      if (start < 1 || end > pageCount || start > end) {
+        throw new Error(`Page ranges must be between 1 and ${pageCount}, with the first page no greater than the last.`);
+      }
+      for (let page = start; page <= end; page++) {
+        const index = page - 1;
+        if (selected.has(index)) {
+          throw new Error("Duplicate page numbers or ranges are not supported.");
+        }
+        selected.add(index);
+      }
+    } else {
+      const page = Number(part);
+      if (!/^\d+$/.test(part) || !Number.isInteger(page) || page < 1 || page > pageCount) {
+        throw new Error(`Enter page numbers from 1 to ${pageCount}, such as 1,3-5.`);
+      }
+      const index = page - 1;
+      if (selected.has(index)) {
+        throw new Error("Duplicate page numbers or ranges are not supported.");
+      }
+      selected.add(index);
+    }
+  }
+  return Array.from(selected).sort((a, b) => a - b);
+}
+
+function parseSplitPages(input: string, pageCount: number) {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new Error("Enter page numbers or ranges, such as 1,3-5.");
+  }
+  const selected: number[] = [];
+  const seen = new Set<number>();
+  for (const part of trimmed.split(",").map((value) => value.trim())) {
+    if (!part) {
+      throw new Error("Enter valid page numbers or ranges, such as 1,3-5.");
+    }
+    const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      if (
+        !Number.isInteger(start)
+        || !Number.isInteger(end)
+        || start < 1
+        || end < 1
+        || start > end
+        || end > pageCount
+      ) {
+        throw new Error(`Page ranges must be between 1 and ${pageCount}, with the first page no greater than the last.`);
+      }
+      for (let page = start; page <= end; page++) {
+        const index = page - 1;
+        if (!seen.has(index)) {
+          seen.add(index);
+          selected.push(index);
+        }
+      }
+      continue;
+    }
+    if (!/^\d+$/.test(part)) {
+      throw new Error("Enter valid page numbers or ranges, such as 1,3-5.");
+    }
+    const page = Number(part);
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) {
+      throw new Error(`Enter page numbers from 1 to ${pageCount}, such as 1,3-5.`);
+    }
+    const index = page - 1;
+    if (!seen.has(index)) {
+      seen.add(index);
+      selected.push(index);
+    }
+  }
+  return selected;
 }
 
 function parsePageOrder(input: string, pageCount: number) {
@@ -321,11 +458,34 @@ export async function processSplitPdf(
   }
   if (source.getPageCount() === 0) throw new Error("This PDF contains no pages.");
 
-  const indices = parsePages(pages, source.getPageCount());
+  const indices = parseSplitPages(pages, source.getPageCount());
   const sourceBaseName = file.name.replace(/\.pdf$/i, "");
   const outputs: SplitPdfOutput[] = [];
+  let combined: SplitPdfOutput | undefined;
 
   try {
+    const combinedDocument = await PDFDocument.create();
+    let combinedPages;
+    try {
+      combinedPages = await combinedDocument.copyPages(source, indices);
+    } catch {
+      throw new Error("The selected pages could not be combined into one PDF.");
+    }
+    combinedPages.forEach((page) => combinedDocument.addPage(page));
+    let combinedBytes: Uint8Array;
+    try {
+      combinedBytes = await combinedDocument.save();
+    } catch {
+      throw new Error("The combined selected-pages PDF could not be saved.");
+    }
+    const combinedBlob = new Blob([new Uint8Array(combinedBytes)], { type: "application/pdf" });
+    combined = {
+      name: splitFilename(`${sourceBaseName} - selected pages`, "pdf", "selected-pages"),
+      url: URL.createObjectURL(combinedBlob),
+      blob: combinedBlob,
+      pageCount: combinedDocument.getPageCount(),
+    };
+
     for (let index = 0; index < indices.length; index++) {
       const pageIndex = indices[index];
       onStatus?.(`Splitting page ${pageIndex + 1} of ${source.getPageCount()}...`);
@@ -355,11 +515,14 @@ export async function processSplitPdf(
     }
   } catch (cause) {
     outputs.forEach((output) => URL.revokeObjectURL(output.url));
+    if (combined) URL.revokeObjectURL(combined.url);
     throw cause;
   }
 
+  if (!combined) throw new Error("The combined selected-pages PDF could not be created.");
   return {
     outputs,
+    combined,
     zipName: splitFilename(`${sourceBaseName}-split`, "zip", "split-pdfs"),
   };
 }
@@ -399,8 +562,9 @@ async function pdfJs() {
 
 async function rasterizePdf(
   file: File,
-  quality: number,
   scale: number,
+  format: "jpeg" | "png",
+  quality?: number,
   onProgress?: (progress: number) => void,
   onStatus?: (status: string) => void,
 ) {
@@ -410,29 +574,40 @@ async function rasterizePdf(
 
   try {
     const document = await loadingTask.promise;
+    const expectedDimensions: Array<{ width: number; height: number; rotation: number }> = [];
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
       onStatus?.(`Compressing page ${pageNumber} of ${document.numPages} on your device...`);
       const page = await document.getPage(pageNumber);
-      const viewport = page.getViewport({ scale });
+      const baseViewport = page.getViewport({ scale: 1, rotation: 0 });
+      const viewport = page.getViewport({ scale, rotation: 0 });
+      expectedDimensions.push({
+        width: baseViewport.width,
+        height: baseViewport.height,
+        rotation: ((page.rotate % 360) + 360) % 360,
+      });
       const canvas = documentCreateCanvas(viewport.width, viewport.height);
       try {
         const context = canvas.getContext("2d");
         if (!context) throw new Error("The browser canvas is unavailable.");
         await page.render({ canvas, canvasContext: context, viewport }).promise;
-        const jpeg = await new Promise<Blob>((resolve, reject) =>
+        const raster = await new Promise<Blob>((resolve, reject) =>
           canvas.toBlob(
             (blob) => blob ? resolve(blob) : reject(new Error("A page could not be rasterized.")),
-            "image/jpeg",
-            quality,
+            format === "jpeg" ? "image/jpeg" : "image/png",
+            format === "jpeg" ? quality : undefined,
           ),
         );
-        const image = await output.embedJpg(await jpeg.arrayBuffer());
-        const outputPage = output.addPage([viewport.width, viewport.height]);
+        const rasterBytes = await raster.arrayBuffer();
+        const image = format === "jpeg"
+          ? await output.embedJpg(rasterBytes)
+          : await output.embedPng(rasterBytes);
+        const outputPage = output.addPage([baseViewport.width, baseViewport.height]);
+        outputPage.setRotation(degrees(expectedDimensions[pageNumber - 1]?.rotation ?? 0));
         outputPage.drawImage(image, {
           x: 0,
           y: 0,
-          width: viewport.width,
-          height: viewport.height,
+          width: baseViewport.width,
+          height: baseViewport.height,
         });
       } finally {
         canvas.width = 0;
@@ -442,7 +617,23 @@ async function rasterizePdf(
     }
 
     output.setTitle("PDFOrbit compressed document");
-    return await output.save({ useObjectStreams: true });
+    const saved = await output.save({ useObjectStreams: true });
+    const verified = await PDFDocument.load(saved);
+    if (verified.getPageCount() !== document.numPages) {
+      throw new Error("The raster fallback changed the page count.");
+    }
+    verified.getPages().forEach((page, index) => {
+      const expected = expectedDimensions[index];
+      if (!expected) throw new Error("A raster fallback page dimension could not be verified.");
+      if (
+        Math.abs(page.getWidth() - expected.width) > 0.01
+        || Math.abs(page.getHeight() - expected.height) > 0.01
+        || page.getRotation().angle !== expected.rotation
+      ) {
+        throw new Error("The raster fallback changed a page dimension or orientation.");
+      }
+    });
+    return saved;
   } finally {
     await loadingTask.destroy();
   }
@@ -707,17 +898,20 @@ async function compressPdf(
   onProgress(55);
   let outputBytes = structuralBytes;
   let method = "Structural optimization";
+  let jpegFallbackFailed = false;
+  let pngFallbackFailed = false;
 
-  if (structuralBytes.length >= file.size && level !== "low") {
+  if (level !== "low") {
     const settings = level === "high"
       ? { quality: 0.42, scale: 1.05 }
       : { quality: 0.62, scale: 1.2 };
-    onStatus?.("Structural optimization did not reduce size. Trying a quality-controlled raster fallback...");
+    onStatus?.("Trying JPEG raster fallback for the selected compression level...");
     try {
       const rasterBytes = await rasterizePdf(
         file,
-        settings.quality,
         settings.scale,
+        "jpeg",
+        settings.quality,
         onProgress,
         onStatus,
       );
@@ -727,14 +921,32 @@ async function compressPdf(
       }
       if (rasterBytes.length < structuralBytes.length) {
         outputBytes = rasterBytes;
-        method = "Quality-controlled raster fallback";
+        method = "JPEG raster fallback";
       }
-    } catch (cause) {
-      throw new Error(
-        cause instanceof Error
-          ? `Raster fallback could not be completed safely: ${cause.message}`
-          : "Raster fallback could not be completed safely.",
+    } catch {
+      jpegFallbackFailed = true;
+    }
+
+    onStatus?.("Trying PNG raster fallback for text and fine-detail preservation...");
+    try {
+      const pngBytes = await rasterizePdf(
+        file,
+        settings.scale,
+        "png",
+        undefined,
+        onProgress,
+        onStatus,
       );
+      const pngVerified = await PDFDocument.load(pngBytes);
+      if (pngVerified.getPageCount() !== originalPageCount) {
+        throw new Error("The PNG raster fallback changed the page count.");
+      }
+      if (pngBytes.length < structuralBytes.length && pngBytes.length < outputBytes.length) {
+        outputBytes = pngBytes;
+        method = "PNG raster fallback";
+      }
+    } catch {
+      pngFallbackFailed = true;
     }
   }
 
@@ -746,9 +958,18 @@ async function compressPdf(
 
   onProgress(95);
   const reduction = Math.max(0, ((file.size - outputBytes.length) / file.size) * 100);
-  const fallbackNote = method === "Quality-controlled raster fallback"
-    ? " Text and vector content may be rasterized in this fallback."
-    : " Text, links, vectors, and page structure were preserved by structural optimization.";
+  const levelLabel = level === "high" ? "High" : level === "balanced" ? "Balanced" : "Low";
+  const fallbackNote = method === "JPEG raster fallback" || method === "PNG raster fallback"
+    ? ` ${levelLabel} compression used a ${method === "JPEG raster fallback" ? "JPEG" : "PNG"} raster fallback. Text, links, and vectors may no longer be selectable.`
+    : level === "low"
+      ? " Low compression used structural optimization. Text, links, vectors, and page structure were preserved."
+      : jpegFallbackFailed && pngFallbackFailed
+        ? ` ${levelLabel} compression JPEG and PNG raster fallbacks could not be completed safely, so structural optimization was used. The selected level could not produce a different output for this PDF; text, links, vectors, and page structure were preserved.`
+        : jpegFallbackFailed
+          ? ` ${levelLabel} compression JPEG raster fallback could not be completed safely, but PNG did not produce a smaller output, so structural optimization was used. The selected level could not produce a different output for this PDF; text, links, vectors, and page structure were preserved.`
+          : pngFallbackFailed
+            ? ` ${levelLabel} compression PNG raster fallback could not be completed safely, but JPEG did not produce a smaller output, so structural optimization was used. The selected level could not produce a different output for this PDF; text, links, vectors, and page structure were preserved.`
+            : ` ${levelLabel} compression could not produce a smaller JPEG or PNG raster fallback, so structural optimization was used. The selected level could not produce a different output for this PDF; text, links, vectors, and page structure were preserved.`;
   return {
     ...blobUrl(
       outputBytes,
@@ -3446,6 +3667,175 @@ type BrowserTranslatorFactory = {
   ) => Promise<BrowserTranslator>;
 };
 
+type TranslationBlock = {
+  kind: "heading" | "paragraph" | "question" | "answer" | "list";
+  text: string;
+  fontSize: number;
+  bold: boolean;
+  indent: number;
+  numbered: boolean;
+};
+
+type TranslationLine = {
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+  fontName: string;
+  width: number;
+  endOfLine: boolean;
+};
+
+function inferTranslationBlockKind(
+  text: string,
+  fontSize: number,
+  baselineFontSize: number,
+  previousKind: TranslationBlock["kind"] | undefined,
+) {
+  if (/^(?:\d+[.)]|[IVXLCDM]+[.)]|[A-Z][.)])\s+/.test(text) || /^[•●▪◦*-]\s+/.test(text)) {
+    return "list" as const;
+  }
+  if (fontSize >= baselineFontSize + 2 || /^(\d+[.)]|[IVXLCDM]+[.)])\s+/.test(text)) {
+    return "heading" as const;
+  }
+  if (text.trimEnd().endsWith("?")) return "question" as const;
+  if (previousKind === "question") return "answer" as const;
+  return "paragraph" as const;
+}
+
+function isBoldFont(fontName: string) {
+  return /(?:bold|black|heavy|semibold|demibold)/i.test(fontName);
+}
+
+async function extractStructuredTranslationBlocks(
+  file: File,
+  onStatus?: (status: string) => void,
+) {
+  const pdfjs = await pdfJs();
+  const loadingTask = pdfjs.getDocument({ data: await file.arrayBuffer() });
+  let document: PDFDocumentProxy;
+  try {
+    document = await loadingTask.promise;
+  } catch (cause) {
+    await loadingTask.destroy();
+    throw cause;
+  }
+  const result: TranslationBlock[][] = [];
+  try {
+    if (document.numPages > 200) {
+      throw new Error(`This PDF has ${document.numPages} pages, exceeding the 200-page browser conversion limit.`);
+    }
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+      onStatus?.(`Reading PDF structure and text on page ${pageNumber}...`);
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const items: TranslationLine[] = [];
+      for (const item of content.items) {
+        if (!("str" in item) || !item.str.trim()) continue;
+        const transform = item.transform;
+        const fontSize = Math.hypot(transform[0] ?? 0, transform[1] ?? 0) || item.height || 10;
+        items.push({
+          text: item.str,
+          x: transform[4] ?? 0,
+          y: transform[5] ?? 0,
+          fontSize,
+          fontName: item.fontName,
+          width: Math.max(0, item.width),
+          endOfLine: item.hasEOL,
+        });
+      }
+      const sorted = [...items].sort((left, right) =>
+        Math.abs(left.y - right.y) > 2
+          ? right.y - left.y
+          : left.x - right.x,
+      );
+      const lines: TranslationLine[][] = [];
+      for (const item of sorted) {
+        const line = lines.at(-1);
+        if (!line || Math.abs((line[0]?.y ?? item.y) - item.y) > 2) {
+          lines.push([item]);
+        } else {
+          line.push(item);
+        }
+      }
+      const baselineFontSize = items.length
+        ? items.reduce((sum, item) => sum + item.fontSize, 0) / items.length
+        : 10;
+      const pageBlocks: TranslationBlock[] = [];
+      let previousKind: TranslationBlock["kind"] | undefined;
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+        const lineItems = lines[lineIndex]!;
+        const ordered = lineItems.sort((left, right) => left.x - right.x);
+        const text = ordered.map((item) => item.text).join(" ").replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        const fontSize = Math.max(...ordered.map((item) => item.fontSize));
+        const kind = inferTranslationBlockKind(
+          text,
+          fontSize,
+          baselineFontSize,
+          previousKind,
+        );
+        const numbered = /^(\d+[.)]|[IVXLCDM]+[.)]|[A-Z][.)])\s+/.test(text);
+        const block: TranslationBlock = {
+          kind,
+          text,
+          fontSize,
+          bold: ordered.some((item) => isBoldFont(item.fontName)),
+          indent: Math.max(0, Math.round((ordered[0]?.x ?? 0) / 12)),
+          numbered,
+        };
+        if (
+          kind === "paragraph"
+          && pageBlocks.at(-1)?.kind === "paragraph"
+          && Math.abs((pageBlocks.at(-1)?.fontSize ?? fontSize) - fontSize) < 0.5
+          && Math.abs((lines[lineIndex - 1]?.[0]?.y ?? ordered[0]?.y ?? 0) - (ordered[0]?.y ?? 0)) <= 18
+        ) {
+          const previous = pageBlocks.at(-1)!;
+          previous.text = `${previous.text} ${text}`.replace(/\s+/g, " ").trim();
+        } else {
+          pageBlocks.push(block);
+        }
+        previousKind = kind;
+      }
+      result.push(pageBlocks);
+    }
+  } finally {
+    await loadingTask.destroy();
+  }
+  return result;
+}
+
+function languageName(code: string) {
+  return code === "bn" ? "Bangla" : "English";
+}
+
+function languagePairLabel(sourceLanguage: string, targetLanguage: string) {
+  return `${languageName(sourceLanguage)} ↔ ${languageName(targetLanguage)}`;
+}
+
+export async function checkBrowserTranslationAvailability(
+  sourceLanguage: string,
+  targetLanguage: string,
+): Promise<"available" | "downloadable" | "downloading" | "unavailable" | "unknown"> {
+  const browserWindow = window as typeof window & {
+    Translator?: BrowserTranslatorFactory;
+    ai?: { translator?: BrowserTranslatorFactory };
+  };
+  const factory = browserWindow.Translator ?? browserWindow.ai?.translator;
+  if (!factory) return "unavailable";
+  if (!factory.availability) return "unknown";
+  try {
+    return await Promise.race([
+      factory.availability({ sourceLanguage, targetLanguage }),
+      new Promise<"unavailable">((resolve) =>
+        window.setTimeout(() => resolve("unavailable"), 5000),
+      ),
+    ]);
+  } catch {
+    return "unavailable";
+  }
+}
+
 async function createBrowserTranslator(
   sourceLanguage: string,
   targetLanguage: string,
@@ -3474,6 +3864,17 @@ async function createBrowserTranslator(
         ),
       ]);
     } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "";
+      if (
+        /Unable to create translator for the given source and target language/i.test(message)
+        || /language pair/i.test(message)
+        || /unsupported language/i.test(message)
+      ) {
+        const pairLabel = languagePairLabel(sourceLanguage, targetLanguage);
+        throw new Error(
+          `${pairLabel} translation is unavailable in this browser for this language pair. Try a supported browser such as Chrome and confirm the ${pairLabel} pair is enabled.`,
+        );
+      }
       throw new Error(
         cause instanceof Error
           ? `The browser could not check translation availability: ${cause.message}`
@@ -3537,9 +3938,103 @@ async function translatePdfToPdf(
     throw new Error("No selectable or OCR text was found to translate. The scanned page may be unreadable or OCR may have failed.");
   }
 
-  const pdf = new jsPDF();
   const sourceName = sourceLanguage === "bn" ? "Bangla" : "English";
   const targetName = targetLanguage === "bn" ? "Bangla" : "English";
+  if (targetLanguage === "bn") {
+    const structuredPages = await extractStructuredTranslationBlocks(file, onStatus);
+    if (structuredPages.some((page) => page.length > 0)) {
+      const translatedBlockPages: TranslationBlock[][] = [];
+      for (let pageIndex = 0; pageIndex < structuredPages.length; pageIndex++) {
+        const sourceBlocks = structuredPages[pageIndex] ?? [];
+        const translatedBlocks: TranslationBlock[] = [];
+        if (sourceBlocks.length === 0 && pages[pageIndex]?.text.trim()) {
+          const fallbackText = pages[pageIndex]?.text.trim() ?? "";
+          let translated = fallbackText;
+          try {
+            translated = await translator.translate(fallbackText);
+          } catch (cause) {
+            throw new Error(
+              cause instanceof Error
+                ? `Page ${pageIndex + 1} could not be translated: ${cause.message}`
+                : `Page ${pageIndex + 1} could not be translated.`,
+            );
+          }
+          translatedBlocks.push({
+            kind: "paragraph",
+            text: translated,
+            fontSize: 10,
+            bold: false,
+            indent: 0,
+            numbered: false,
+          });
+          translatedBlockPages.push(translatedBlocks);
+          continue;
+        }
+        for (let blockIndex = 0; blockIndex < sourceBlocks.length; blockIndex++) {
+          const block = sourceBlocks[blockIndex]!;
+          onStatus?.(`Translating page ${pageIndex + 1}, block ${blockIndex + 1} of ${sourceBlocks.length} (${sourceName} to ${targetName}) on your device...`);
+          let translated = block.text;
+          if (block.text.trim()) {
+            try {
+              translated = await translator.translate(block.text);
+            } catch (cause) {
+              throw new Error(
+                cause instanceof Error
+                  ? `Page ${pageIndex + 1}, block ${blockIndex + 1} could not be translated: ${cause.message}`
+                  : `Page ${pageIndex + 1}, block ${blockIndex + 1} could not be translated.`,
+              );
+            }
+          }
+          if (!translated.trim()) {
+            throw new Error(`Page ${pageIndex + 1}, block ${blockIndex + 1} returned no translated text. Translation was stopped to avoid generating an incomplete PDF.`);
+          }
+          translatedBlocks.push({ ...block, text: translated });
+          onProgress(15 + Math.round((((pageIndex + 1) / structuredPages.length) * 80)));
+        }
+        translatedBlockPages.push(translatedBlocks);
+      }
+      return renderStructuredBengaliTranslatedPdf(
+        translatedBlockPages,
+        sourceName,
+        targetName,
+        onProgress,
+        `${baseName(file.name)}-${sourceLanguage}-to-${targetLanguage}.pdf`,
+      );
+    }
+  }
+  const translatedPages: string[] = [];
+  for (let index = 0; index < pages.length; index++) {
+    onStatus?.(`Translating page ${index + 1} of ${pages.length} (${sourceName} to ${targetName}) on your device...`);
+    const sourceText = pages[index]?.text.trim() ?? "";
+    let translated = sourceText;
+    if (sourceText) {
+      try {
+        translated = await translator.translate(sourceText);
+      } catch (cause) {
+        throw new Error(
+          cause instanceof Error
+            ? `Page ${index + 1} could not be translated: ${cause.message}`
+            : `Page ${index + 1} could not be translated.`,
+        );
+      }
+    }
+    if (!translated.trim()) {
+      throw new Error(`Page ${index + 1} returned no translated text. Translation was stopped to avoid generating an incomplete PDF.`);
+    }
+    translatedPages.push(translated);
+    onProgress(15 + Math.round(((index + 1) / pages.length) * 80));
+  }
+  if (targetLanguage === "bn") {
+    return renderBengaliTranslatedPdf(
+      translatedPages,
+      sourceName,
+      targetName,
+      onProgress,
+      `${baseName(file.name)}-${sourceLanguage}-to-${targetLanguage}.pdf`,
+    );
+  }
+
+  const pdf = new jsPDF();
   let unicodeFont = "helvetica";
   if (targetLanguage === "bn" || sourceLanguage === "bn") {
     try {
@@ -3563,25 +4058,8 @@ async function translatePdfToPdf(
     }
   }
   let hasPage = false;
-  for (let index = 0; index < pages.length; index++) {
-    onStatus?.(`Translating page ${index + 1} of ${pages.length} (${sourceName} to ${targetName}) on your device...`);
-    const sourceText = pages[index]?.text.trim() ?? "";
-    let translated = sourceText;
-    if (sourceText) {
-      try {
-        translated = await translator.translate(sourceText);
-      } catch (cause) {
-        throw new Error(
-          cause instanceof Error
-            ? `Page ${index + 1} could not be translated: ${cause.message}`
-            : `Page ${index + 1} could not be translated.`,
-        );
-      }
-    }
-    if (!translated.trim()) {
-      throw new Error(`Page ${index + 1} returned no translated text. Translation was stopped to avoid generating an incomplete PDF.`);
-    }
-
+  for (let index = 0; index < translatedPages.length; index++) {
+    const translated = translatedPages[index] ?? "";
     if (hasPage) pdf.addPage();
     hasPage = true;
     pdf.setFont(unicodeFont);
@@ -3631,6 +4109,379 @@ async function translatePdfToPdf(
   }
   const bytes = new Uint8Array(pdf.output("arraybuffer") as ArrayBuffer);
   return blobUrl(bytes, "application/pdf", `${baseName(file.name)}-${sourceLanguage}-to-${targetLanguage}.pdf`);
+}
+
+function graphemeSegments(text: string) {
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+    const segmenter = new Intl.Segmenter("bn", { granularity: "grapheme" });
+    return Array.from(segmenter.segment(text), (part) => part.segment);
+  }
+  return Array.from(text);
+}
+
+function createBengaliPdfPage(
+  sourcePage: number,
+  sourceName: string,
+  targetName: string,
+  continuation: boolean,
+) {
+  const page = document.createElement("div");
+  page.setAttribute("aria-hidden", "true");
+  page.style.cssText =
+    "position:fixed;left:0;top:0;z-index:-1;pointer-events:none;width:794px;height:1123px;box-sizing:border-box;padding:68px;background:#fff;color:#111;font-family:'Noto Sans Bengali','Arial Unicode MS',Arial,sans-serif;";
+  const content = document.createElement("div");
+  content.style.cssText =
+    "height:987px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;";
+  const header = document.createElement("div");
+  header.style.cssText =
+    "margin-bottom:22px;font-size:14px;line-height:1.4;color:#64746B;";
+  header.textContent = continuation
+    ? `Translated PDF — ${sourceName} to ${targetName} — continued from source page ${sourcePage}`
+    : `Translated PDF — ${sourceName} to ${targetName} — reflowed text`;
+  const source = document.createElement("div");
+  source.style.cssText =
+    "margin-bottom:28px;font-size:14px;line-height:1.4;color:#64746B;";
+  source.textContent = `Source page ${sourcePage}`;
+  const text = document.createElement("div");
+  text.style.cssText =
+    "font-size:18px;line-height:1.65;color:#1E2D26;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;";
+  content.append(header, source, text);
+  page.append(content);
+  document.body.append(page);
+  return { page, content, text };
+}
+
+function findBengaliTextBoundary(text: string, graphemeCount: number) {
+  const prefix = graphemeSegments(text).slice(0, graphemeCount).join("");
+  let boundary = -1;
+  for (let index = 0; index < prefix.length; index++) {
+    if (/[\s]/u.test(prefix[index]!)) boundary = index + 1;
+  }
+  return boundary > 0 && boundary < prefix.length ? boundary : prefix.length;
+}
+
+async function renderBengaliTranslatedPdf(
+  translatedPages: string[],
+  sourceName: string,
+  targetName: string,
+  onProgress: (progress: number) => void,
+  outputName: string,
+) {
+  const font = new FontFace(
+    "Noto Sans Bengali",
+    "url(/fonts/NotoSansBengali-Regular.ttf)",
+  );
+  try {
+    await font.load();
+  } catch {
+    throw new Error("A Unicode Bangla font could not be loaded.");
+  }
+  document.fonts.add(font);
+  await document.fonts.ready;
+  const { default: html2canvas } = await import("html2canvas");
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "pt",
+    format: [595.28, 841.89],
+    compress: true,
+  });
+  let outputPage = 0;
+  const capture = async (
+    page: HTMLDivElement,
+  ) => {
+    let canvas: HTMLCanvasElement | null = null;
+    try {
+      canvas = await html2canvas(page, {
+        backgroundColor: "#ffffff",
+        height: 1123,
+        logging: false,
+        scale: 2,
+        width: 794,
+        windowHeight: 1123,
+        windowWidth: 794,
+      });
+      if (outputPage > 0) pdf.addPage([595.28, 841.89], "portrait");
+      pdf.addImage(
+        canvas.toDataURL("image/png"),
+        "PNG",
+        0,
+        0,
+        595.28,
+        841.89,
+        undefined,
+        "FAST",
+      );
+      outputPage++;
+    } finally {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      page.remove();
+    }
+    onProgress(85 + Math.round((outputPage / Math.max(1, translatedPages.length)) * 15));
+  };
+
+  for (let sourcePage = 1; sourcePage <= translatedPages.length; sourcePage++) {
+    let remainder = translatedPages[sourcePage - 1] ?? "";
+    let continuation = false;
+    while (remainder) {
+      const { page, content, text } = createBengaliPdfPage(
+        sourcePage,
+        sourceName,
+        targetName,
+        continuation,
+      );
+      text.textContent = remainder;
+      if (content.scrollHeight <= content.clientHeight) {
+        await capture(page);
+        remainder = "";
+        continuation = true;
+        continue;
+      }
+      const graphemes = graphemeSegments(remainder);
+      let low = 1;
+      let high = graphemes.length;
+      let fitCount = 0;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        text.textContent = graphemes.slice(0, middle).join("");
+        if (content.scrollHeight <= content.clientHeight) {
+          fitCount = middle;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      if (fitCount < 1) {
+        page.remove();
+        throw new Error("A Bengali text segment was too large to fit on a PDF page.");
+      }
+      const fitPrefix = graphemes.slice(0, fitCount).join("");
+      const boundary = findBengaliTextBoundary(remainder, fitCount);
+      const prefix = fitPrefix.slice(0, boundary);
+      text.textContent = prefix;
+      await capture(page);
+      remainder = remainder.slice(prefix.length);
+      continuation = true;
+    }
+  }
+  pdf.setProperties({
+    title: `Translated PDF — ${sourceName} to ${targetName}`,
+    subject: "Browser-side translated and rasterized Bengali text. Original PDF layout is not preserved.",
+  });
+  if (outputPage < 1) {
+    throw new Error("The translated PDF could not be validated because no output pages were created.");
+  }
+  const bytes = new Uint8Array(pdf.output("arraybuffer") as ArrayBuffer);
+  return blobUrl(bytes, "application/pdf", outputName);
+}
+
+function createStructuredBengaliPdfPage(
+  sourcePage: number,
+  sourceName: string,
+  targetName: string,
+  continuation: boolean,
+) {
+  const page = document.createElement("div");
+  page.setAttribute("aria-hidden", "true");
+  page.style.cssText =
+    "position:fixed;left:0;top:0;z-index:-1;pointer-events:none;width:794px;height:1123px;box-sizing:border-box;padding:68px;background:#fff;color:#111;font-family:'Noto Sans Bengali','Arial Unicode MS',Arial,sans-serif;";
+  const content = document.createElement("div");
+  content.style.cssText =
+    "height:987px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;";
+  const header = document.createElement("div");
+  header.style.cssText =
+    "margin-bottom:22px;font-size:14px;line-height:1.4;color:#64746B;";
+  header.textContent = continuation
+    ? `Translated PDF — ${sourceName} to ${targetName} — continued from source page ${sourcePage}`
+    : `Translated PDF — ${sourceName} to ${targetName} — reflowed text`;
+  const source = document.createElement("div");
+  source.style.cssText =
+    "margin-bottom:28px;font-size:14px;line-height:1.4;color:#64746B;";
+  source.textContent = `Source page ${sourcePage}`;
+  content.append(header, source);
+  page.append(content);
+  document.body.append(page);
+  return { page, content };
+}
+
+function createStructuredBengaliBlock(block: TranslationBlock) {
+  const element = document.createElement(
+    block.kind === "heading" ? "h2" : block.kind === "list" ? "div" : "p",
+  );
+  const fontSize = block.kind === "heading"
+    ? Math.max(24, Math.min(30, block.fontSize * 1.45))
+    : block.kind === "question"
+      ? 18
+      : 18;
+  const marginBottom = block.kind === "heading"
+    ? 24
+    : block.kind === "question"
+      ? 12
+      : block.kind === "answer"
+        ? 20
+        : block.kind === "list"
+          ? 10
+          : 20;
+  const marginLeft = block.kind === "answer"
+    ? 28
+    : block.kind === "list"
+      ? 28 + block.indent * 12
+      : block.indent * 12;
+  element.style.cssText =
+    `margin:${block.kind === "heading" ? "26px" : "0"} 0 ${marginBottom}px ${marginLeft}px;`
+    + `font-size:${fontSize}px;line-height:${block.kind === "heading" ? "1.35" : "1.65"};`
+    + `font-weight:${block.bold || block.kind === "heading" || block.kind === "question" ? "700" : "400"};`
+    + `color:#1E2D26;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;`
+    + `${block.kind === "list" ? "padding-left:0;" : ""}`;
+  element.textContent = block.text;
+  return element;
+}
+
+async function renderStructuredBengaliTranslatedPdf(
+  translatedBlockPages: TranslationBlock[][],
+  sourceName: string,
+  targetName: string,
+  onProgress: (progress: number) => void,
+  outputName: string,
+) {
+  const font = new FontFace(
+    "Noto Sans Bengali",
+    "url(/fonts/NotoSansBengali-Regular.ttf)",
+  );
+  try {
+    await font.load();
+  } catch {
+    throw new Error("A Unicode Bangla font could not be loaded.");
+  }
+  document.fonts.add(font);
+  await document.fonts.ready;
+  const { default: html2canvas } = await import("html2canvas");
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "pt",
+    format: [595.28, 841.89],
+    compress: true,
+  });
+  let outputPage = 0;
+  const capture = async (page: HTMLDivElement) => {
+    let canvas: HTMLCanvasElement | null = null;
+    try {
+      canvas = await html2canvas(page, {
+        backgroundColor: "#ffffff",
+        height: 1123,
+        logging: false,
+        scale: 2,
+        width: 794,
+        windowHeight: 1123,
+        windowWidth: 794,
+      });
+      if (outputPage > 0) pdf.addPage([595.28, 841.89], "portrait");
+      pdf.addImage(
+        canvas.toDataURL("image/png"),
+        "PNG",
+        0,
+        0,
+        595.28,
+        841.89,
+        undefined,
+        "FAST",
+      );
+      outputPage++;
+    } finally {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      page.remove();
+    }
+    onProgress(85 + Math.round((outputPage / Math.max(1, translatedBlockPages.length)) * 15));
+  };
+
+  for (let sourcePage = 1; sourcePage <= translatedBlockPages.length; sourcePage++) {
+    const blocks = translatedBlockPages[sourcePage - 1] ?? [];
+    let current = createStructuredBengaliPdfPage(
+      sourcePage,
+      sourceName,
+      targetName,
+      false,
+    );
+    for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+      const block = blocks[blockIndex]!;
+      let remainder = block.text;
+      while (remainder) {
+        const element = createStructuredBengaliBlock({ ...block, text: remainder });
+        current.content.append(element);
+        if (current.content.scrollHeight <= current.content.clientHeight) {
+          remainder = "";
+          continue;
+        }
+        current.content.removeChild(element);
+        if (current.content.childElementCount > 2) {
+          await capture(current.page);
+          current = createStructuredBengaliPdfPage(
+            sourcePage,
+            sourceName,
+            targetName,
+            true,
+          );
+          current.content.append(element);
+          if (current.content.scrollHeight <= current.content.clientHeight) {
+            remainder = "";
+            continue;
+          }
+        }
+        const graphemes = graphemeSegments(remainder);
+        let low = 1;
+        let high = graphemes.length;
+        let fitCount = 0;
+        while (low <= high) {
+          const middle = Math.floor((low + high) / 2);
+          element.textContent = graphemes.slice(0, middle).join("");
+          current.content.append(element);
+          if (current.content.scrollHeight <= current.content.clientHeight) {
+            fitCount = middle;
+            low = middle + 1;
+          } else {
+            high = middle - 1;
+          }
+          current.content.removeChild(element);
+        }
+        if (fitCount < 1) {
+          current.page.remove();
+          throw new Error("A Bengali text block was too large to fit on a PDF page.");
+        }
+        const fitPrefix = graphemes.slice(0, fitCount).join("");
+        const boundary = findBengaliTextBoundary(remainder, fitCount);
+        const prefix = fitPrefix.slice(0, boundary);
+        element.textContent = prefix;
+        current.content.append(element);
+        await capture(current.page);
+        remainder = remainder.slice(prefix.length);
+        current = createStructuredBengaliPdfPage(
+          sourcePage,
+          sourceName,
+          targetName,
+          true,
+        );
+      }
+    }
+    if (current.content.childElementCount > 2) {
+      await capture(current.page);
+    } else {
+      current.page.remove();
+    }
+  }
+  pdf.setProperties({
+    title: `Translated PDF — ${sourceName} to ${targetName}`,
+    subject: "Browser-side translated and rasterized Bengali text. Original PDF layout is not preserved.",
+  });
+  if (outputPage < 1) {
+    throw new Error("The translated PDF could not be validated because no output pages were created.");
+  }
+  const bytes = new Uint8Array(pdf.output("arraybuffer") as ArrayBuffer);
+  return blobUrl(bytes, "application/pdf", outputName);
 }
 
 async function convertDocxToPdf(file: File): Promise<DownloadResult> {
@@ -3952,7 +4803,9 @@ export async function processPdfTool(
     case "rotate-pdf": {
       const source = await loadPdf(file);
       const amount = Number(options.rotation) || 90;
-      source.getPages().forEach((page) => {
+      const selected = new Set(parseRotatePages(options.rotatePages ?? "", source.getPageCount()));
+      source.getPages().forEach((page, index) => {
+        if (!selected.has(index)) return;
         const current = page.getRotation().angle;
         page.setRotation(degrees(((current + amount) % 360 + 360) % 360));
       });
@@ -4184,69 +5037,69 @@ export async function processPdfTool(
       const pages = source.getPages();
       if (pages.length === 0) throw new Error("This PDF contains no pages.");
       const text = options.text.trim();
-      if (!text) throw new Error("Enter text to add to the PDF.");
-
-      const requestedPage = Number(options.editPage);
-      const pageIndex = Number.isInteger(requestedPage) && requestedPage >= 1
-        ? Math.min(requestedPage, pages.length) - 1
-        : 0;
-      const targetPage = pages[pageIndex];
-      if (!targetPage) throw new Error("The requested edit page could not be found.");
-
-      const { width, height } = targetPage.getSize();
-      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-        throw new Error("The target PDF page has invalid dimensions.");
+      const overlays = options.editOverlays ?? [];
+      if (!overlays.length && !text) {
+        throw new Error("Enter text to add to the PDF.");
       }
-      const font = await source.embedFont(StandardFonts.Helvetica);
-      const fontSize = Math.max(
-        6,
-        Math.min(72, Number(options.editSize) || 12),
-      );
-      const lines = text.replace(/\r\n?/g, "\n").split("\n");
-      const lineHeight = fontSize * 1.25;
-      const longestWidth = lines.reduce(
-        (maximum, line) => Math.max(
-          maximum,
-          font.widthOfTextAtSize(line, fontSize),
-        ),
-        0,
-      );
-      const requestedX = Number(options.editX);
-      const requestedY = Number(options.editY);
-      const x = Number.isFinite(requestedX)
-        ? Math.max(12, Math.min(width - Math.max(12, longestWidth) - 12, requestedX))
-        : 36;
-      const requestedBottom = Number.isFinite(requestedY)
-        ? requestedY
-        : height - 48;
-      const y = Math.max(
-        12,
-        Math.min(
-          height - 12 - lineHeight * Math.max(1, lines.length),
-          requestedBottom,
-        ),
-      );
-
-      const hex = (options.editColor ?? "17201C").replace(/^#/, "");
-      const colorValue = /^[0-9a-f]{6}$/i.test(hex) ? hex : "17201C";
-      const red = parseInt(colorValue.slice(0, 2), 16) / 255;
-      const green = parseInt(colorValue.slice(2, 4), 16) / 255;
-      const blue = parseInt(colorValue.slice(4, 6), 16) / 255;
-
-      lines.forEach((line, lineIndex) => {
-        const lineWidth = font.widthOfTextAtSize(line, fontSize);
-        if (lineWidth > width - 24) {
-          throw new Error("The entered text is too wide for the selected PDF page.");
+      const fonts = {
+        helvetica: await source.embedFont(StandardFonts.Helvetica),
+        times: await source.embedFont(StandardFonts.TimesRoman),
+        courier: await source.embedFont(StandardFonts.Courier),
+      };
+      const fallbackOverlay = overlays.length
+        ? null
+        : {
+          id: "fallback",
+          page: Number(options.editPage) || 1,
+          x: Number(options.editX) || 36,
+          y: Number(options.editY) || 36,
+          text,
+          size: Number(options.editSize) || 12,
+          color: options.editColor ?? "17201C",
+          font: "helvetica" as const,
+          align: "left" as const,
+        };
+      const pendingOverlays = overlays.length ? overlays : [fallbackOverlay!];
+      for (const overlay of pendingOverlays) {
+        const pageIndex = Math.max(0, Math.min(pages.length - 1, overlay.page - 1));
+        const targetPage = pages[pageIndex];
+        if (!targetPage) throw new Error("The requested edit page could not be found.");
+        const { width, height } = targetPage.getSize();
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+          throw new Error("The target PDF page has invalid dimensions.");
         }
-        targetPage.drawText(line, {
-          x,
-          y: y + (lines.length - lineIndex - 1) * lineHeight,
-          size: fontSize,
-          font,
-          color: rgb(red, green, blue),
-          maxWidth: width - x - 12,
+        const fontSize = Math.max(6, Math.min(72, overlay.size || 12));
+        const font = fonts[overlay.font ?? "helvetica"];
+        const lines = overlay.text.replace(/\r\n?/g, "\n").split("\n");
+        const lineHeight = fontSize * 1.25;
+        const hex = (overlay.color ?? "17201C").replace(/^#/, "");
+        const colorValue = /^[0-9a-f]{6}$/i.test(hex) ? hex : "17201C";
+        const red = parseInt(colorValue.slice(0, 2), 16) / 255;
+        const green = parseInt(colorValue.slice(2, 4), 16) / 255;
+        const blue = parseInt(colorValue.slice(4, 6), 16) / 255;
+        lines.forEach((line, lineIndex) => {
+          const lineWidth = font.widthOfTextAtSize(line, fontSize);
+          let x = Math.max(12, Math.min(width - 12, overlay.x));
+          if (overlay.align === "center") x -= lineWidth / 2;
+          if (overlay.align === "right") x -= lineWidth;
+          x = Math.max(12, Math.min(width - 12, x));
+          const y = Math.max(
+            12,
+            Math.min(
+              height - 12,
+              overlay.y + (lines.length - lineIndex - 1) * lineHeight,
+            ),
+          );
+          targetPage.drawText(line, {
+            x,
+            y,
+            size: fontSize,
+            font,
+            color: rgb(red, green, blue),
+            maxWidth: width - x - 12,
+          });
         });
-      });
+      }
 
       const saved = await source.save({ useObjectStreams: true });
       let verification;
@@ -4273,14 +5126,61 @@ export async function processPdfTool(
     case "jpg-to-pdf":
     case "scan-to-pdf": {
       const output = await PDFDocument.create();
+      const pageSizes = {
+        a4: [595.28, 841.89],
+        letter: [612, 792],
+        legal: [612, 1008],
+      } as const;
+      const marginPoints = {
+        none: 0,
+        small: 18,
+        medium: 36,
+        large: 72,
+      };
       for (let index = 0; index < files.length; index++) {
         const bytes = await files[index].arrayBuffer();
         const image = files[index].type === "image/png"
           ? await output.embedPng(bytes)
           : await output.embedJpg(bytes);
-        const size = image.scale(0.75);
-        const page = output.addPage([size.width, size.height]);
-        page.drawImage(image, { x: 0, y: 0, width: size.width, height: size.height });
+        if (tool.slug === "scan-to-pdf") {
+          const size = image.scale(0.75);
+          const page = output.addPage([size.width, size.height]);
+          page.drawImage(image, { x: 0, y: 0, width: size.width, height: size.height });
+          options.onProgress(20 + Math.round(((index + 1) / files.length) * 70));
+          continue;
+        }
+        const imageWidth = image.width;
+        const imageHeight = image.height;
+        const pageSize = options.jpgToPdfPageSize ?? "a4";
+        const orientation = options.jpgToPdfOrientation ?? "portrait";
+        let pageWidth: number;
+        let pageHeight: number;
+        if (pageSize === "fit") {
+          pageWidth = imageWidth;
+          pageHeight = imageHeight;
+        } else {
+          const base = pageSizes[pageSize];
+          const useLandscape = orientation === "landscape"
+            || (orientation === "auto" && imageWidth > imageHeight);
+          pageWidth = useLandscape ? base[1] : base[0];
+          pageHeight = useLandscape ? base[0] : base[1];
+        }
+        const margin = marginPoints[options.jpgToPdfMargin ?? "small"];
+        const availableWidth = Math.max(1, pageWidth - margin * 2);
+        const availableHeight = Math.max(1, pageHeight - margin * 2);
+        const fittedScale = Math.min(
+          availableWidth / imageWidth,
+          availableHeight / imageHeight,
+        );
+        const renderedWidth = imageWidth * fittedScale;
+        const renderedHeight = imageHeight * fittedScale;
+        const page = output.addPage([pageWidth, pageHeight]);
+        page.drawImage(image, {
+          x: (pageWidth - renderedWidth) / 2,
+          y: (pageHeight - renderedHeight) / 2,
+          width: renderedWidth,
+          height: renderedHeight,
+        });
         options.onProgress(20 + Math.round(((index + 1) / files.length) * 70));
       }
       return blobUrl(await output.save(), "application/pdf", `${baseName(files[0].name)}-images.pdf`);
@@ -4292,9 +5192,22 @@ export async function processPdfTool(
       const outputFiles: Array<Omit<DownloadableOutput, "url">> = [];
       try {
         const document = await loadingTask.promise;
-        for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+        const indices = parsePdfToJpgPages(options.pdfToJpgPages ?? "", document.numPages);
+        const quality = options.pdfToJpgQuality === "low"
+          ? 0.6
+          : options.pdfToJpgQuality === "high"
+            ? 0.95
+            : 0.82;
+        const dpi = Number(options.pdfToJpgDpi ?? "150");
+        if (![72, 150, 200, 300].includes(dpi)) {
+          throw new Error("Resolution must be 72, 150, 200, or 300 DPI.");
+        }
+        const scale = dpi / 72;
+        for (let index = 0; index < indices.length; index++) {
+          const pageIndex = indices[index];
+          const pageNumber = pageIndex + 1;
           const page = await document.getPage(pageNumber);
-          const viewport = page.getViewport({ scale: 1.5 });
+          const viewport = page.getViewport({ scale });
           const canvas = documentCreateCanvas(viewport.width, viewport.height);
           let blob: Blob;
           try {
@@ -4305,7 +5218,7 @@ export async function processPdfTool(
               canvas.toBlob(
                 (value) => value ? resolve(value) : reject(new Error("Could not render the page.")),
                 "image/jpeg",
-                0.92,
+                quality,
               ),
             );
           } finally {
@@ -4318,7 +5231,7 @@ export async function processPdfTool(
             name: outputName,
             blob,
           });
-          options.onProgress(20 + Math.round((pageNumber / document.numPages) * 70));
+          options.onProgress(20 + Math.round(((index + 1) / indices.length) * 70));
         }
         const zipBlob = await zip.generateAsync({ type: "blob" });
         return {
@@ -4515,8 +5428,27 @@ export async function processPdfTool(
           `This PDF contains ${characterCount.toLocaleString()} characters, exceeding the 500,000-character browser summarization limit. Summarization was stopped rather than silently truncating the document.`,
         );
       }
-      const count = Math.max(3, Math.min(20, Number(options.text) || 5));
-      const ranked = extractSummary(hybrid, count);
+      if (options.text.trim() === "smart") {
+        const smart = createSmartSummary(hybrid);
+        if (!smart) {
+          throw new Error("The document did not contain enough meaningful text to create a Smart Summary.");
+        }
+        return textBlob(
+          smart,
+          `${baseName(file.name)}-smart-summary.txt`,
+        );
+      }
+      const rawCount = options.text.trim();
+      const count = Number(rawCount);
+      if (
+        !/^\d+$/.test(rawCount)
+        || !Number.isInteger(count)
+        || count < 1
+        || count > 20
+      ) {
+        throw new Error("Enter a whole summary sentence count from 1 to 20.");
+      }
+      const ranked = extractSummary(hybrid, count, false, true);
       if (ranked.length === 0) {
         throw new Error("The document contained readable text, but no reliable summary sentences could be extracted.");
       }
@@ -4969,6 +5901,15 @@ export async function processPdfTool(
       if (rawX < 0 || rawY < 0) {
         throw new Error("Signature positions cannot be negative.");
       }
+      const colorHex = (options.signColor ?? "#000000").replace("#", "");
+      if (!/^[0-9a-f]{6}$/i.test(colorHex)) {
+        throw new Error("Signature color must be a valid six-digit hex color.");
+      }
+      const signatureColor = rgb(
+        parseInt(colorHex.slice(0, 2), 16) / 255,
+        parseInt(colorHex.slice(2, 4), 16) / 255,
+        parseInt(colorHex.slice(4, 6), 16) / 255,
+      );
 
       if (options.text.startsWith("data:image/png;base64,")) {
         const base64 = options.text.slice("data:image/png;base64,".length);
@@ -5003,13 +5944,13 @@ export async function processPdfTool(
         const dimensions = image.scale(scale);
         const fittedScale = Math.min(
           1,
-          (width - 24) / Math.max(1, dimensions.width),
-          (height - 24) / Math.max(1, dimensions.height),
+          width / Math.max(1, dimensions.width),
+          height / Math.max(1, dimensions.height),
         );
         const renderedWidth = dimensions.width * fittedScale;
         const renderedHeight = dimensions.height * fittedScale;
-        const x = Math.max(12, Math.min(width - renderedWidth - 12, rawX));
-        const y = Math.max(12, Math.min(height - renderedHeight - 12, rawY));
+        const x = Math.max(0, Math.min(width - renderedWidth, rawX));
+        const y = Math.max(0, Math.min(height - renderedHeight, rawY));
         targetPage.drawImage(image, {
           x,
           y,
@@ -5022,17 +5963,17 @@ export async function processPdfTool(
         const font = await source.embedFont(StandardFonts.HelveticaOblique);
         const fontSize = Math.max(8, Math.min(72, 20 * scale * 2.5));
         const signatureWidth = font.widthOfTextAtSize(signature, fontSize);
-        if (signatureWidth > width - 24) {
+        if (signatureWidth > width) {
           throw new Error("The typed signature is too wide for the selected page.");
         }
-        const x = Math.max(12, Math.min(width - signatureWidth - 12, rawX));
-        const y = Math.max(12, Math.min(height - fontSize - 12, rawY));
+        const x = Math.max(0, Math.min(width - signatureWidth, rawX));
+        const y = Math.max(0, Math.min(height - fontSize, rawY));
         targetPage.drawText(signature, {
           x,
           y,
           size: fontSize,
           font,
-          color: rgb(0.05, 0.3, 0.22),
+          color: signatureColor,
           maxWidth: width - x - 12,
         });
       }

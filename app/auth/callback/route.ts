@@ -43,12 +43,29 @@ export async function GET(request: NextRequest) {
   if (!limit.allowed) return apiRateLimit(limit.retryAfter);
 
   const code = request.nextUrl.searchParams.get("code");
+  const authError = request.nextUrl.searchParams.get("error");
+  const authErrorCode = request.nextUrl.searchParams.get("error_code");
+  const authErrorDescription = request.nextUrl.searchParams.get("error_description");
   const requestedNext = request.nextUrl.searchParams.get("next") ?? "/dashboard";
   const allowedDestinations = new Set(["/dashboard", "/reset-password"]);
   const next = requestedNext.startsWith("/") && !requestedNext.startsWith("//")
     && allowedDestinations.has(requestedNext)
     ? requestedNext
     : "/dashboard";
+  if (authError || authErrorCode || authErrorDescription) {
+    logCallbackFailure(
+      "auth-error",
+      {
+        name: authErrorCode ?? authError ?? "auth-error",
+        message: authErrorDescription ?? authError ?? "Authentication callback error",
+      },
+      next,
+    );
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("error", "callback");
+    if (authErrorCode) loginUrl.searchParams.set("error_code", authErrorCode);
+    return NextResponse.redirect(loginUrl);
+  }
   if (!code) {
     logCallbackFailure("missing-code", null, next);
     return NextResponse.redirect(new URL("/login?error=missing-code", request.url));

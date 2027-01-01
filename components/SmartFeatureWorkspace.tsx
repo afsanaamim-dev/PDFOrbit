@@ -13,6 +13,7 @@ import {
   extractSelectablePages,
   lineDiff,
   loadPdfJs,
+  parseOcrPages,
   safeTextBlob,
   searchPages,
   extractSummary,
@@ -115,6 +116,7 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
   const [progress, setProgress] = useState(0);
   const [query, setQuery] = useState("");
   const [ocrLanguage, setOcrLanguage] = useState<"eng" | "ben" | "eng+ben">("eng+ben");
+  const [ocrPages, setOcrPages] = useState("");
   const [redactionTerms, setRedactionTerms] = useState("");
   const [workspaceFolder, setWorkspaceFolder] = useState("Assignments");
   const [workspaceTag, setWorkspaceTag] = useState("");
@@ -294,6 +296,16 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
 
   async function runOcr() {
     if (files[0].size === 0) throw new Error("The selected PDF is empty.");
+    const pdfjs = await loadPdfJs();
+    const loadingTask = pdfjs.getDocument({ data: await files[0].arrayBuffer() });
+    let pageCount = 0;
+    try {
+      const document = await loadingTask.promise;
+      pageCount = document.numPages;
+    } finally {
+      await loadingTask.destroy();
+    }
+    const selectedPageNumbers = parseOcrPages(ocrPages, pageCount);
     const pages = await extractHybridPages(
       files[0],
       ocrLanguage,
@@ -301,7 +313,14 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
         setStatus(`OCR page ${page} of ${total}`);
         setProgress(percent);
       },
+      {
+        forceOcr: ocrLanguage !== "eng",
+        pageNumbers: selectedPageNumbers,
+      },
     );
+    if (!pages.some((page) => page.text.trim())) {
+      throw new Error("No readable text was found. The PDF may be blank or OCR may not recognize it.");
+    }
     const text = pages.map((page) =>
       `PAGE ${page.page}${page.confidence !== undefined && page.confidence < 100 ? ` (OCR confidence ${Math.round(page.confidence)}%)` : ""}\n${page.text}`,
     ).join("\n\n");
@@ -880,6 +899,7 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
             `${cause instanceof Error ? cause.message : "The feature could not process the file."} The failed usage reservation could not be refunded or verified.`,
           );
           setProgress(0);
+          setOcrPages("");
           setStatus("");
           processingRef.current = false;
           setIsProcessing(false);
@@ -966,6 +986,7 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
                     setError("");
                     setStatus("");
                     setProgress(0);
+                    setOcrPages("");
                     setBatchStatuses([]);
                     setComparisonDiff([]);
                     setSearchMatches([]);
@@ -990,14 +1011,31 @@ export default function SmartFeatureWorkspace({ feature }: { feature: SmartFeatu
             )}
 
             {feature.slug === "bangla-english-ocr" && (
-              <label className="mt-4 block text-sm font-semibold text-[#0B1F18]">
-                OCR language
-                <select value={ocrLanguage} onChange={(event) => setOcrLanguage(event.currentTarget.value as "eng" | "ben" | "eng+ben")} className="mt-2 w-full rounded-lg border border-[#D9E3DE] px-3 py-3 font-normal">
-                  <option value="eng">English</option>
-                  <option value="ben">Bangla</option>
-                  <option value="eng+ben">Mixed Bangla + English</option>
-                </select>
-              </label>
+              <>
+                <label className="mt-4 block text-sm font-semibold text-[#0B1F18]">
+                  OCR language
+                  <select value={ocrLanguage} onChange={(event) => setOcrLanguage(event.currentTarget.value as "eng" | "ben" | "eng+ben")} className="mt-2 w-full rounded-lg border border-[#D9E3DE] px-3 py-3 font-normal">
+                    <option value="eng">English</option>
+                    <option value="ben">Bangla</option>
+                    <option value="eng+ben">Mixed Bangla + English</option>
+                  </select>
+                </label>
+                <p className="mt-2 text-xs leading-5 text-[#64746B]">
+                  Bangla OCR uses the local Tesseract Bengali model. Complex fonts or layouts may still be imperfect; review extracted text against the source.
+                </p>
+                <label className="mt-4 block text-sm font-semibold text-[#0B1F18]">
+                  Page numbers (optional)
+                  <input
+                    value={ocrPages}
+                    onChange={(event) => setOcrPages(event.currentTarget.value)}
+                    placeholder="e.g. 1,3-5"
+                    className="mt-2 w-full rounded-lg border border-[#D9E3DE] px-3 py-3 font-normal"
+                  />
+                  <span className="mt-2 block text-xs font-normal leading-5 text-[#64746B]">
+                    Leave blank to OCR all pages. Enter page numbers or ranges to OCR selected pages only.
+                  </span>
+                </label>
+              </>
             )}
 
             {(feature.slug === "ai-pdf-assistant" || feature.slug === "cross-pdf-search") && (

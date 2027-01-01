@@ -166,6 +166,22 @@ async function waitForApp() {
   throw new Error("The isolated Next.js test server did not become ready.");
 }
 
+async function runNextCommand(args, env) {
+  const nextPath = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
+  const command = spawn(process.execPath, [nextPath, ...args], {
+    cwd: process.cwd(),
+    env,
+    stdio: "ignore",
+  });
+  await new Promise((resolve, reject) => {
+    command.once("error", reject);
+    command.once("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Next.js command failed with exit code ${code}.`));
+    });
+  });
+}
+
 function mergeCookies(response, current = "") {
   const cookies = new Map(
     current.split(";").filter(Boolean).map((part) => {
@@ -224,17 +240,19 @@ before(async () => {
   await startSupabaseMock();
   const port = await getFreePort();
   appOrigin = `http://127.0.0.1:${port}`;
+  const testEnv = {
+    ...process.env,
+    NEXT_PUBLIC_SUPABASE_URL: `${supabaseOrigin}/rest/v1`,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+    NEXT_PUBLIC_SITE_URL: allowedOrigin,
+    NEXT_TELEMETRY_DISABLED: "1",
+  };
+  await runNextCommand(["build"], testEnv);
   const nextPath = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   nextServer = spawn(process.execPath, [nextPath, "start", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: process.cwd(),
-    env: {
-      ...process.env,
-      NEXT_PUBLIC_SUPABASE_URL: `${supabaseOrigin}/rest/v1`,
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
-      SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
-      NEXT_PUBLIC_SITE_URL: allowedOrigin,
-      NEXT_TELEMETRY_DISABLED: "1",
-    },
+    env: testEnv,
     stdio: "ignore",
   });
   await waitForApp();
